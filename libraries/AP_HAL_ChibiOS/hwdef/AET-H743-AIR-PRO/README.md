@@ -7,11 +7,11 @@ The AET-H743-AIR-PRO is a flight controller designed and produced by AeroEggTech
 - STM32H743 (480MHz) microcontroller
 - Dual IMUs: ICM-45686 + BMI270 (SPI)
 - AT7456E OSD
-- 11 PWM / DShot outputs (one dedicated to WS2812 LED)
+- 10 PWM / bidirectional DShot outputs and one WS2812 output
 - 5 UARTs (USART1, USART2, USART3, UART4, UART5) + USB
 - 1 CAN bus
 - USB-C (virtual COM port)
-- SPA06-003 barometer (SPL06 / DPS310 driver, I2C2)
+- SPA06-003 barometer
 - Onboard SD NAND (CSNP1GCR01-BOW, 128MB) for log storage
 - 2 I2C buses
 - Dual analog camera inputs with switch
@@ -63,20 +63,23 @@ Several connectors share the same MCU UART nets. Connect **one device per UART**
 | 0      | USB    | MAVLink2         | USB-C |
 | 1      | USART1 | MAVLink2         | Telemetry / FM30 (TX1/RX1) |
 | 2      | USART2 | GPS              | GPS / compass (TX2/RX2, with I2C1) |
-| 3      | USART3 | RC input         | **Shared UART3:** ELRS (TX+RX), SBUS pad / side SBUS |
+| 3      | USART3 | RC input         | ELRS (TX3/RX3), SBUS header, HD VTX SBUS and Telemetry RX3 |
 | 4      | UART4  | MAVLink2         | External tuning board (TX4/RX4) |
 | 5      | UART5  | None             | Analog VTX (TX5) and HD VTX side connector (TX5/RX5) |
 
+UART5 is shared. Choose one of these connections and leave the other disconnected.
+
+- Analog VTX control on TX5 uses `SERIAL5_PROTOCOL` = 37 for SmartAudio or 44 for Tramp.
+- HD VTX on TX5/RX5 uses `SERIAL5_PROTOCOL` = 42 for DisplayPort. Set `OSD_TYPE2` = 5 to use DisplayPort alongside the analog OSD.
+
 ## RC Input
 
-RC input defaults to **SERIAL3 (USART3)**. The SBUS pad, ELRS connector, and other UART3 RX nets are the **same** USART3 RX. Connect a receiver to **one** of these only.
+SERIAL3 is configured for RC input. Connect only one receiver to RX3. The SBUS header, the SBUS signal on the HD VTX port, RX3 on the Telemetry connector and RX3 on the ELRS connector share the same input. TX1/RX1 on the Telemetry connector remain available for SERIAL1.
 
-There is no dedicated PPM or RCININT pin. SBUS is **not** hardware-inverted on this board; `SERIAL3_OPTIONS` defaults to `1` (InvertRX) for SBUS receivers.
-
-- SBUS: connect to the SBUS pad or any connector carrying UART3_RX. Default `SERIAL3_PROTOCOL` = 23 (RC input).
-- ELRS/CRSF: connect to the ELRS connector (UART3 TX+RX). Set `SERIAL3_OPTIONS` = `0`.
-- FPort requires `SERIAL3_OPTIONS` = `15`.
-- SRXL2 requires `SERIAL3_OPTIONS` = `4` and connects only the TX pin.
+- For SBUS, use the SBUS header or another RX3 connection. The H7 detects inversion automatically.
+- For ELRS/CRSF, connect both TX3 and RX3 on the ELRS connector.
+- PPM is unsupported because there is no dedicated PPM input.
+- For single-wire protocols such as FPort or SRXL2, set `SERIAL3_OPTIONS` for the protocol and pin used.
 
 See [RC systems](https://ardupilot.org/plane/docs/common-rc-systems.html) for more detail.
 
@@ -86,21 +89,14 @@ The AET-H743-AIR-PRO supports onboard analog OSD using an AT7456E chip. Connect 
 
 ## PWM Output
 
-The AET-H743-AIR-PRO supports up to 11 PWM outputs.
+PWM1 through PWM10 support PWM, DShot and bidirectional DShot. Use the same output protocol for all channels on a timer.
 
-All channels support DShot.
-
-Outputs are grouped and every output within a group must use the same output protocol:
-
-1, 2, 3 are Group 1;
-
-4, 5, 6 are Group 2;
-
-7, 8, 9, 10 are Group 3;
-
-11 (LED) is Group 4;
-
-Output 11 is dedicated to WS2812 LED (NeoPixel), not for motor/servo.
+| Outputs | Timer | Function |
+|---------|-------|----------|
+| PWM1-3 | TIM8 | Motors or servos |
+| PWM4-6 | TIM4 | Motors or servos |
+| PWM7-10 | TIM5 | Motors or servos |
+| 2812 (output 11) | TIM1 | WS2812 LED strip only |
 
 ## Battery Monitoring
 
@@ -111,9 +107,14 @@ The board has two voltage sensor inputs and two current sensor inputs (power-boa
 - `BATT_CURR_PIN` = 11
 - `BATT_VOLT_MULT` = 11.0
 - `BATT_AMP_PERVLT` = 40.0
+
+For a second analog voltage and current sensor, set `BATT2_MONITOR` = 4 and reboot. Check the following settings before calibration.
+
 - `BATT2_VOLT_PIN` = 4
-- `BATT2_CURR_PIN` = 34
+- `BATT2_CURR_PIN` = 9
 - `BATT2_VOLT_MULT` = 11.0
+
+The default voltage and current scales are for the AET power board. Calibrate `BATT_VOLT_MULT` and `BATT_AMP_PERVLT` for the installed sensors.
 
 Voltage dividers are 1k:10k (0-36V range on the sense pins). For an external current sensor on battery 2, set `BATT2_AMP_PERVLT` to match your sensor.
 
@@ -123,7 +124,7 @@ The AET-H743-AIR-PRO has no built-in compass. Use an external I2C compass on I2C
 
 ## Analog RSSI
 
-An analog RSSI input is available. `RSSI_ANA_PIN` defaults to 8.
+Use the RSSI pin on the Telemetry connector. `RSSI_ANA_PIN` defaults to 8.
 
 ## Camera Switch
 
@@ -135,11 +136,10 @@ GPIO 81 controls the analog camera switch (CAM1/CAM2). Configure a relay if you 
 
 ## WS2812 LED (NeoPixel)
 
-PWM output 11 is dedicated to WS2812 LED control. Board and NeoPixel notification is enabled by default. To use it:
+Board LED and NeoPixel notifications are enabled by default. Output 11 defaults to `SERVO11_FUNCTION` = 120 (NeoPixel).
 
-1. Connect the WS2812 data line to the PWM11 / 2812 output.
+1. Connect the WS2812 data line to the `2812` pin on the Buzzer connector.
 2. Set `NTF_LED_LEN` to the number of LEDs.
-3. `SERVO11_FUNCTION` = 120 (NeoPixel) is set in `defaults.parm`.
 
 ## GPIOs
 
@@ -147,17 +147,17 @@ The motor/servo outputs and other pads are available as ArduPilot GPIOs (for rel
 
 | Label           | GPIO |
 |-----------------|------|
-| MOTOR1          | 50   |
-| MOTOR2          | 51   |
-| MOTOR3          | 52   |
-| MOTOR4          | 53   |
-| MOTOR5          | 54   |
-| MOTOR6          | 55   |
-| MOTOR7          | 56   |
-| MOTOR8          | 57   |
-| MOTOR9          | 58   |
-| MOTOR10         | 59   |
-| MOTOR11 / LED   | 60   |
+| PWM1            | 50   |
+| PWM2            | 51   |
+| PWM3            | 52   |
+| PWM4            | 53   |
+| PWM5            | 54   |
+| PWM6            | 55   |
+| PWM7            | 56   |
+| PWM8            | 57   |
+| PWM9            | 58   |
+| PWM10           | 59   |
+| 2812            | 60   |
 | Beeper          | 32   |
 | Camera switch   | 81   |
 
@@ -168,13 +168,13 @@ The motor/servo outputs and other pads are available as ArduPilot GPIOs (for rel
 
 ## CAN Bus
 
-One CAN interface (CAN1) is available on the CAN connector.
+The CAN connector uses CAN1. DroneCAN is disabled by default. Set `CAN_P1_DRIVER` = 1 and reboot to enable it.
 
 ## Storage
 
-The board includes an onboard SD NAND chip (CSNP1GCR01-BOW, 1Gbit / 128MB) for data logging. A FAT filesystem is mounted at `/` for log storage.
+The board includes an onboard SD NAND chip (CSNP1GCR01-BOW, 1Gbit / 128MB) for data logging.
 
-Flight logs are written to `/APM/LOGxxxx.BIN` on the onboard storage. If the storage fails to mount at boot, try increasing `BRD_SD_SLOWDOWN`.
+Flight logs are written to `/APM/LOGS/` on the onboard storage. `BRD_SD_SLOWDOWN` reduces the SPI transfer speed after initialization. It does not change the initialization clock.
 
 ## Firmware
 
@@ -182,4 +182,4 @@ Firmware for the AET-H743-AIR-PRO can be found [here](https://firmware.ardupilot
 
 ## Loading Firmware
 
-The board comes pre-installed with an ArduPilot compatible bootloader, allowing the loading of *.apj firmware files with any ArduPilot compatible ground station.
+If the board has a compatible ArduPilot bootloader, load the `.apj` file for AET-H743-AIR-PRO using a supported ground station.
